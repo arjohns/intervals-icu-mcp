@@ -65,3 +65,6 @@ exports/
 
 # Smoke eval results
 .smoke-eval/
+
+# Google Cloud credentials written by google-github-actions/auth in CI
+gha-creds-*.json

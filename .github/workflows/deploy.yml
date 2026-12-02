@@ -1,0 +1,119 @@
+name: Deploy
+
+# Ships every push to main to Cloud Run, after the full test suite passes.
+#
+# Off until the repository variables below exist, so forks and fresh clones
+# never try to deploy. deploy/cloud-run/setup-deploy-on-merge.sh creates the
+# Google Cloud side and sets them:
+#   GCP_PROJECT_ID, GCP_REGION, CLOUD_RUN_SERVICE,
+#   GCP_WORKLOAD_IDENTITY_PROVIDER, GCP_DEPLOY_SERVICE_ACCOUNT,
+#   GCP_BUILD_SERVICE_ACCOUNT
+#
+# No keys are stored: GitHub's OIDC token is exchanged for short-lived Google
+# credentials, and the Google side accepts only this repository's main branch.
+#
+# This ships code only. The service keeps its settings (env vars, secrets,
+# volumes, service account) from the last deploy.sh run, so a change that adds
+# a setting or a secret still needs deploy.sh from a workstation.
+#
+# The new revision is built and started with no traffic, checked on its own
+# tagged URL (/health is ok, POST /mcp is 401), and only then given traffic.
+# If the check after the switch fails, traffic goes back to the revision that
+# was serving before.
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - 'docs/**'
+      - '**.md'
+      - '.github/dependabot.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-cloud-run
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Run Tests
+    if: vars.GCP_WORKLOAD_IDENTITY_PROVIDER != ''
+    uses: ./.github/workflows/test.yml
+
+  deploy:
+    name: Deploy to Cloud Run
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      PROJECT: ${{ vars.GCP_PROJECT_ID }}
+      REGION: ${{ vars.GCP_REGION || 'us-central1' }}
+      SERVICE: ${{ vars.CLOUD_RUN_SERVICE || 'intervals-mcp' }}
+      BUILD_SA: ${{ vars.GCP_BUILD_SERVICE_ACCOUNT }}
+      TAG: ci
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOY_SERVICE_ACCOUNT }}
+          project_id: ${{ vars.GCP_PROJECT_ID }}
+
+      # gcloud comes preinstalled on GitHub's Ubuntu runners.
+      - name: Record the revision now serving
+        id: before
+        run: |
+          set -euo pipefail
+          gcloud --version | head -1
+          rev="$(gcloud run services describe "$SERVICE" --project="$PROJECT" --region="$REGION" \
+            --format=json | jq -r '[.status.traffic[] | select(.percent == 100)][0].revisionName // empty')"
+          [ -n "$rev" ] || { echo "No revision is serving 100% of traffic; refusing to deploy." >&2; exit 1; }
+          echo "Serving now: $rev"
+          echo "revision=$rev" >> "$GITHUB_OUTPUT"
+
+      - name: Build and start the new revision (no traffic yet)
+        run: |
+          set -euo pipefail
+          build_sa=()
+          [ -n "$BUILD_SA" ] && build_sa=(--build-service-account="projects/${PROJECT}/serviceAccounts/${BUILD_SA}")
+          gcloud run deploy "$SERVICE" --project="$PROJECT" --region="$REGION" \
+            --source=. "${build_sa[@]}" --no-traffic --tag="$TAG" --quiet
+
+      - name: Check the new revision on its own URL
+        run: |
+          set -euo pipefail
+          url="$(gcloud run services describe "$SERVICE" --project="$PROJECT" --region="$REGION" \
+            --format=json | jq -r --arg t "$TAG" '.status.traffic[] | select(.tag == $t) | .url')"
+          [ -n "$url" ] || { echo "No URL for tag $TAG" >&2; exit 1; }
+          ./deploy/cloud-run/check.sh "$url"
+
+      - name: Send traffic to the new revision
+        run: |
+          gcloud run services update-traffic "$SERVICE" --project="$PROJECT" --region="$REGION" \
+            --to-latest --quiet
+
+      - name: Check the live service
+        id: live
+        run: |
+          set -euo pipefail
+          url="$(gcloud run services describe "$SERVICE" --project="$PROJECT" --region="$REGION" \
+            --format='value(status.url)')"
+          ./deploy/cloud-run/check.sh "$url"
+
+      - name: Roll back to the previous revision
+        if: failure() && steps.live.outcome == 'failure'
+        env:
+          PREVIOUS: ${{ steps.before.outputs.revision }}
+        run: |
+          gcloud run services update-traffic "$SERVICE" --project="$PROJECT" --region="$REGION" \
+            --to-revisions="${PREVIOUS}=100" --quiet
+          echo "::error::The live check failed; traffic is back on ${PREVIOUS}."
