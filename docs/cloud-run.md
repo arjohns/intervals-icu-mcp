@@ -48,6 +48,41 @@ PROJECT=my-project ALLOWED_EMAILS=me@example.com ./deploy/cloud-run/deploy.sh
 It asks for your Intervals.icu athlete ID and the OAuth client ID, and for any secret that
 does not exist yet. Re-running it is safe and is also how you ship an update.
 
+## Optional: deploy every merge to main
+
+`.github/workflows/deploy.yml` ships each push to `main` to Cloud Run once the full test
+suite passes. It signs in to Google with Workload Identity Federation, so no key is stored
+in GitHub: Google accepts GitHub's token only from this repository (by its numeric id) on
+`refs/heads/main`. The workflow is off until the repository variables exist. One-time setup,
+after `deploy.sh` has created the service, signed in to `gcloud` as a project owner and to
+`gh` as a repository admin:
+
+```bash
+PROJECT=my-project ./deploy/cloud-run/setup-deploy-on-merge.sh
+```
+
+It creates:
+
+| Resource | Purpose |
+|---|---|
+| Workload Identity pool `github-actions`, provider named after the repository | Trusts GitHub's OIDC tokens from this repository's `main` only |
+| Service account `intervals-mcp-deployer` | What the workflow acts as. Cloud Run Source Developer and Service Usage Consumer on the project; may act as only `intervals-mcp-run` and `intervals-mcp-build`. Cannot read secrets or change IAM |
+| Service account `intervals-mcp-build` | What Cloud Build runs as for these deploys (Cloud Run Builder), instead of the project's default build account |
+| Repository variables `GCP_PROJECT_ID`, `GCP_REGION`, `CLOUD_RUN_SERVICE`, `GCP_DEPLOY_SERVICE_ACCOUNT`, `GCP_BUILD_SERVICE_ACCOUNT`, `GCP_WORKLOAD_IDENTITY_PROVIDER` | Where to deploy. None are secret |
+
+Each run builds from source, starts the new revision with no traffic, and checks it on its
+own tagged URL (`https://ci---…`) with `deploy/cloud-run/check.sh`: `/health` must answer ok
+and an unauthenticated `POST /mcp` must get `401`. Only then does the revision get traffic.
+The live URL is checked again, and if that fails, traffic goes back to the revision that was
+serving before. A run that fails before the switch leaves the old revision serving.
+
+The workflow ships code only; the service keeps the settings, secrets and volumes from the
+last `deploy.sh` run. A change that adds a setting or a secret still needs `deploy.sh`.
+Pushes that touch only `docs/` or Markdown files do not deploy. To deploy by hand:
+`gh workflow run deploy.yml --ref main`. To turn it off: `gh variable delete
+GCP_WORKLOAD_IDENTITY_PROVIDER`. To undo a bad deploy: `gcloud run services update-traffic
+intervals-mcp --region us-central1 --to-revisions=<previous revision>=100`.
+
 ## Connect Claude
 
 In Claude: **Settings → Connectors → Add custom connector**, URL
