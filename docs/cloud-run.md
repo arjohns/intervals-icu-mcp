@@ -71,7 +71,7 @@ It creates:
 | Repository variables `GCP_PROJECT_ID`, `GCP_REGION`, `CLOUD_RUN_SERVICE`, `GCP_DEPLOY_SERVICE_ACCOUNT`, `GCP_BUILD_SERVICE_ACCOUNT`, `GCP_WORKLOAD_IDENTITY_PROVIDER` | Where to deploy. None are secret |
 
 Each run builds from source, starts the new revision with no traffic, and checks it on its
-own tagged URL (`https://ci---…`) with `deploy/cloud-run/check.sh`: `/health` must answer ok
+own tagged URL (`https://candidate---…`) with `deploy/cloud-run/check.sh`: `/health` must answer ok
 and an unauthenticated `POST /mcp` must get `401`. Only then does the revision get traffic.
 The live URL is checked again, and if that fails, traffic goes back to the revision that was
 serving before. A run that fails before the switch leaves the old revision serving.
