@@ -55,7 +55,8 @@ jobs:
       REGION: ${{ vars.GCP_REGION || 'us-central1' }}
       SERVICE: ${{ vars.CLOUD_RUN_SERVICE || 'intervals-mcp' }}
       BUILD_SA: ${{ vars.GCP_BUILD_SERVICE_ACCOUNT }}
-      TAG: ci
+      # Cloud Run tags must be 3 to 46 characters.
+      TAG: candidate
 
     steps:
       - name: Checkout code
