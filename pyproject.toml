@@ -36,10 +36,10 @@ classifiers = [
     "Typing :: Typed",
 ]
 dependencies = [
-    "fastmcp>=4.2.6",
+    "fastmcp>=4.2.7",
     "httpx>=0.29.0",
     "pydantic>=2.14.4",
-    "pydantic-settings>=2.16.3",
+    "pydantic-settings>=2.16.4",
     "python-dotenv>=1.1.1",
     # cryptography (via fastmcp → authlib) ships no x86_64 macOS wheels from 49 on, so Intel Macs
     # would have to compile it from source. Drop this cap once upstream ships those wheels again.
@@ -73,7 +73,7 @@ dev = [
     "pyright>=1.1.408",
     "pytest-cov>=7.1.0",
     "asgi-lifespan>=2.1.0",
-    "anthropic>=2.16.0",
+    "anthropic>=2.18.0",
 ]
 
 [tool.pytest.ini_options]
