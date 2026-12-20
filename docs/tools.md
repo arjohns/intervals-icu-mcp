@@ -252,7 +252,7 @@ The user's personal additions to their account: custom charts on dashboards, cus
 | `icu_update_custom_item`    | Modify an existing custom addition (rename, reconfigure, change visibility)|
 | `icu_delete_custom_item`    | Permanently remove a custom addition *(only registered when `INTERVALS_ICU_DELETE_MODE=full`; data-bearing field types may cascade)* |
 
-### Garmin Personal API (28 tools, optional)
+### Garmin Personal API (29 tools, optional)
 
 Registered only when `GARMIN_PERSONAL_API_KEY` is set. Read-only: they call Garmin's
 [Connect Personal API](https://developer.garmin.com/gc-developer-program/personal/personal-api/)
@@ -281,6 +281,7 @@ reach the watch through Intervals.icu, because the Personal API is pull-only.
 | `garmin_get_vo2max` | `/metrics-service/metrics/maxmet/daily/{from}/{to}` | VO2 max (running, cycling, rowing) |
 | `garmin_get_fitness_age` | `/fitnessage-service/fitnessage/v2/{date}` | Fitness age and its components |
 | `garmin_get_heart_rate_zones` | `/biometric-service/heartRateZones/v2` | Heart rate zones configured on the watch |
+| `garmin_estimate_training_readiness` | several; see [garmin-readiness.md](garmin-readiness.md) | Estimated Training Readiness score, and the points each part took off |
 | `garmin_get_weight` | `/weight-service/weight/range/{from}/{to}` | Daily weight and body composition |
 | `garmin_get_weight_entries` | `/weight-service/weight/all/{from}/{to}` | Every weigh-in |
 | `garmin_get_weight_goals` | `/goal-service/goal/user/effective/weightgoal/{from}/{to}` | Weight goals in effect |
