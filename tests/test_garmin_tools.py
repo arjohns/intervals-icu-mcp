@@ -333,6 +333,11 @@ CASES = [
     (g.garmin_get_food_log, {"date": "2026-11-24"}, "/nutrition-service/food/logs/2026-11-24"),
     (g.garmin_search_activities, {}, "/activitylist-service/activities/search/activities"),
     (g.garmin_get_activity, {"activity_id": 99}, "/activity-service/activity/99"),
+    (
+        g.garmin_get_heart_rate_for_pace,
+        {},
+        "/activitylist-service/activities/search/activities",
+    ),
     (g.garmin_get_activity_workouts, {"activity_id": 99}, "/activity-service/activity/99/workouts"),
     (g.garmin_get_activity_types, {}, "/activity-service/activity/activityTypes/simple"),
     (g.garmin_download_activity_file, {"activity_id": 99}, "/download-service/files/activity/99"),
@@ -352,7 +357,7 @@ CASES = [
 
 def test_cases_cover_every_tool():
     assert {c[0] for c in CASES} == set(g.GARMIN_TOOLS)
-    assert len(g.GARMIN_TOOLS) == 28
+    assert len(g.GARMIN_TOOLS) == 29
 
 
 @pytest.mark.parametrize(("tool", "kwargs", "path"), CASES, ids=[c[0].__name__ for c in CASES])
