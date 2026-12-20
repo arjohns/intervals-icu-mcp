@@ -8,7 +8,8 @@ is unavailable. The Personal API is pull-only: nothing here writes to Garmin,
 and workouts still reach the watch through Intervals.icu.
 
 Each tool maps to one endpoint of Garmin's Personal API (OpenAPI 1.0.0), except
-garmin_estimate_training_readiness, which combines several. Garmin's
+garmin_estimate_training_readiness, which combines several, and
+garmin_get_heart_rate_for_pace, which works a figure out from a search. Garmin's
 responses are passed through with empty fields removed. Dense per-minute time
 series are left out unless ``include_samples`` is true, so a day's record stays
 small enough to read; the metadata lists what was left out.
@@ -28,6 +29,7 @@ from typing import Annotated, Any, cast
 
 from fastmcp import Context
 
+from .. import garmin_pace_hr as pace_hr
 from .. import garmin_readiness as readiness
 from ..auth import ICUConfig
 from ..garmin_client import GarminAPIError, GarminClient
@@ -716,6 +718,119 @@ async def garmin_get_activity(
     )
 
 
+async def garmin_get_heart_rate_for_pace(
+    date: Annotated[
+        str | None, "Use the latest easy run on or before this date YYYY-MM-DD (default: latest)"
+    ] = None,
+    beats_per_kmh: Annotated[
+        float, "Heart beats each extra km/h costs this athlete"
+    ] = pace_hr.BEATS_PER_KMH,
+    max_easy_hr: Annotated[
+        int, "Runs averaging above this are left out as not easy, or a bad reading"
+    ] = pace_hr.MAX_EASY_HR,
+    exclude_activity_ids: Annotated[
+        list[int] | None, "Runs to leave out, e.g. a race or a run with a loose watch"
+    ] = None,
+    ctx: Context | None = None,
+) -> str:
+    """Compare the latest EASY run's heart rate with what was usual for its pace over the
+    14 days before it: beats per minute above (+) or below (-) usual. Lower is good.
+
+    Use for "was my heart rate high for that pace", "am I carrying fatigue", "is my easy
+    running getting easier". Progressions, intervals, tests, races and trail runs are left
+    out; `skipped` lists them with the reason. One run can be moved by heat, hills or a
+    loose watch, so read several before calling it a trend.
+    For one run's full detail use garmin_get_activity.
+    """
+    try:
+        day = _check_date(date) if date else None
+        if not 0 < beats_per_kmh <= 20:
+            raise ValueError("beats_per_kmh must be above 0 and at most 20.")
+        if not 80 <= max_easy_hr <= 220:
+            raise ValueError("max_easy_hr must be between 80 and 220.")
+    except ValueError as e:
+        return _validation_error(e)
+    config = await _config(ctx)
+    try:
+        async with GarminClient(config) as client:
+            raw = await client.get(
+                "/activitylist-service/activities/search/activities",
+                {
+                    "start": 0,
+                    "limit": MAX_ACTIVITY_PAGE,
+                    "endDate": day,
+                    "activityType": "running",
+                    "sortOrder": "desc",
+                },
+            )
+    except GarminAPIError as e:
+        return ResponseBuilder.build_error_response(e.message, error_type="api_error")
+    except Exception as e:
+        return ResponseBuilder.build_error_response(
+            f"Unexpected error: {e}", error_type="internal_error"
+        )
+
+    excluded = set(exclude_activity_ids or [])
+    runs: list[pace_hr.Run] = []
+    skipped: list[pace_hr.Skipped] = []
+    for item in cast(list[Any], raw) if isinstance(raw, list) else []:
+        activity = _obj(item)
+        read = pace_hr.read_run(activity, max_easy_hr) if activity else None
+        if read is None:
+            continue
+        if read.activity_id in excluded:
+            read = pace_hr.Skipped(read.activity_id, read.name, read.start, "left out on request")
+        if isinstance(read, pace_hr.Run):
+            runs.append(read)
+        else:
+            skipped.append(read)
+
+    metadata: dict[str, Any] = {"source": SOURCE}
+    if not runs:
+        metadata["message"] = "No easy run with a usable heart rate was found."
+        return ResponseBuilder.build_response(data={"found": False}, metadata=metadata)
+
+    result = pace_hr.compare(max(runs, key=lambda r: r.start), runs, beats_per_kmh)
+    earliest = result.run.start - timedelta(days=pace_hr.COMPARE_DAYS)
+    data: dict[str, Any] = {
+        "run": _pace_hr_run(result.run),
+        "compared_with": [_pace_hr_run(r) for r in result.earlier],
+        "same_surface": result.same_surface,
+        "skipped": [
+            {
+                "activity_id": s.activity_id,
+                "name": s.name,
+                "date": s.start.date().isoformat(),
+                "reason": s.reason,
+            }
+            for s in skipped
+            if s.start >= earliest
+        ],
+    }
+    if result.difference_bpm is None:
+        metadata["message"] = (
+            f"Not enough easy runs in the {pace_hr.COMPARE_DAYS} days before this one to compare."
+        )
+    else:
+        data["difference_bpm"] = round(result.difference_bpm, 1)
+        if not result.same_surface:
+            metadata["message"] = (
+                "Too few easy runs on the same surface, so treadmill and outdoor runs are mixed."
+            )
+    return ResponseBuilder.build_response(data=data, metadata=metadata)
+
+
+def _pace_hr_run(run: pace_hr.Run) -> dict[str, Any]:
+    return {
+        "activity_id": run.activity_id,
+        "name": run.name,
+        "date": run.start.date().isoformat(),
+        "surface": run.surface,
+        "average_hr": round(run.average_hr),
+        "speed_kmh": round(run.speed_kmh, 2),
+    }
+
+
 async def garmin_get_activity_workouts(
     activity_id: Annotated[int, "Garmin activity ID"],
     ctx: Context | None = None,
@@ -1055,6 +1170,7 @@ GARMIN_TOOLS: tuple[Callable[..., Any], ...] = (
     garmin_get_food_log,
     garmin_search_activities,
     garmin_get_activity,
+    garmin_get_heart_rate_for_pace,
     garmin_get_activity_workouts,
     garmin_get_activity_types,
     garmin_download_activity_file,

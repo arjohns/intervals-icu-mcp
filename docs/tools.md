@@ -252,7 +252,7 @@ The user's personal additions to their account: custom charts on dashboards, cus
 | `icu_update_custom_item`    | Modify an existing custom addition (rename, reconfigure, change visibility)|
 | `icu_delete_custom_item`    | Permanently remove a custom addition *(only registered when `INTERVALS_ICU_DELETE_MODE=full`; data-bearing field types may cascade)* |
 
-### Garmin Personal API (29 tools, optional)
+### Garmin Personal API (30 tools, optional)
 
 Registered only when `GARMIN_PERSONAL_API_KEY` is set. Read-only: they call Garmin's
 [Connect Personal API](https://developer.garmin.com/gc-developer-program/personal/personal-api/)
@@ -288,6 +288,7 @@ reach the watch through Intervals.icu, because the Personal API is pull-only.
 | `garmin_get_food_log` | `/nutrition-service/food/logs/{date}` | Meals, foods, calories, macros, goals |
 | `garmin_search_activities` | `/activitylist-service/activities/search/activities` | Activity search with filters |
 | `garmin_get_activity` | `/activity-service/activity/{id}` | One activity: measurements, splits, device |
+| `garmin_get_heart_rate_for_pace` | activity search; see [heart-rate-for-pace.md](heart-rate-for-pace.md) | Beats above or below usual for the pace of the latest easy run |
 | `garmin_get_activity_workouts` | `/activity-service/activity/{id}/workouts` | Structured workout steps; strength sets |
 | `garmin_get_activity_types` | `/activity-service/activity/activityTypes/simple` | Activity type and subtype keys |
 | `garmin_download_activity_file` | `/download-service/files/activity/{id}` | Original file (ZIP with the .FIT) |

@@ -33,6 +33,10 @@ schedule (see *Maintenance*); enhancements are picked from this list one at a ti
 
 ## Done
 
+- 2026-12-20 — Heart rate for pace: `garmin_get_heart_rate_for_pace` compares an easy run's
+  heart rate with what was usual for its pace over the two weeks before. See
+  docs/heart-rate-for-pace.md.
+
 - 2026-12-20 — Training Readiness estimate: `garmin_estimate_training_readiness` works out the
   score from sleep, HRV, training load and the recovery time in the recorded FIT file, because
   the Personal API has no endpoint for it. See docs/garmin-readiness.md.
