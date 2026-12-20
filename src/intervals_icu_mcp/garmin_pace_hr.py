@@ -24,6 +24,8 @@ COMPARE_DAYS = 14
 MIN_RUNS = 2
 MIN_MINUTES = 18
 MARATHON_M = 42_000
+# How far the laps' total time may be from the recording's and still describe all of it.
+LAP_TOLERANCE = 0.1
 
 INDOOR = frozenset({"treadmill_running", "indoor_running", "virtual_run"})
 OUTDOOR = frozenset({"running", "street_running", "track_running"})
@@ -86,6 +88,26 @@ def _type_key(activity: dict[str, Any], field: str) -> str:
     return key if isinstance(key, str) else ""
 
 
+def _recorded_lap_speed(activity: dict[str, Any], recorded_seconds: float) -> float | None:
+    """Speed in m/s over the recorded laps, or None if they don't cover the recording.
+
+    Garmin's summary totals the laps by type (INTERVAL_WARMUP, INTERVAL_ACTIVE and so on).
+    Its RWD_* entries are the same time again, split into run, walk and stand.
+    """
+    splits = activity.get("splitSummaries")
+    seconds = meters = 0.0
+    for item in cast(list[Any], splits) if isinstance(splits, list) else []:
+        if not isinstance(item, dict):
+            continue
+        split = cast(dict[str, Any], item)
+        if str(split.get("splitType")).startswith("INTERVAL_"):
+            seconds += _number(split.get("duration")) or 0
+            meters += _number(split.get("distance")) or 0
+    if not meters or abs(seconds - recorded_seconds) > LAP_TOLERANCE * recorded_seconds:
+        return None
+    return meters / seconds
+
+
 def read_run(activity: dict[str, Any], max_easy_hr: float = MAX_EASY_HR) -> Run | Skipped | None:
     """Turn a Garmin activity summary into an easy run, or say why it was left out.
 
@@ -114,10 +136,21 @@ def read_run(activity: dict[str, Any], max_easy_hr: float = MAX_EASY_HR) -> Run 
         return skip("named as a harder session")
     if _TEST_OR_RACE.search(name) and not _EASY.search(name):
         return skip("named as a test or race")
-    if (_number(activity.get("duration")) or 0) < MIN_MINUTES * 60:
+    duration = _number(activity.get("duration")) or 0
+    recorded = _number(activity.get("elapsedDuration")) or duration
+    if min(duration, recorded) < MIN_MINUTES * 60:
         return skip(f"under {MIN_MINUTES} minutes")
     heart_rate = _number(activity.get("averageHR"))
-    speed = _number(activity.get("avgGradeAdjustedSpeed")) or _number(activity.get("averageSpeed"))
+    if duration > recorded:
+        # The time was edited after the run. The heart rate covers only the recording, so the
+        # pace must too. Pauses can't cause this: they make the elapsed time the longer one.
+        speed = _recorded_lap_speed(activity, recorded)
+        if speed is None:
+            return skip("time edited after the run, and no usable laps to take the pace from")
+    else:
+        speed = _number(activity.get("avgGradeAdjustedSpeed")) or _number(
+            activity.get("averageSpeed")
+        )
     if heart_rate is None or speed is None:
         return skip("no heart rate or speed")
     if heart_rate > max_easy_hr:

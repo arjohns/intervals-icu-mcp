@@ -16,7 +16,8 @@ overnight HRV, fatigue and soreness, and heart rate at a given speed beat a fixe
 ## Method
 
 1. Each easy run gets a figure: average heart rate − `beats_per_kmh` × speed in km/h. Speed is
-   grade-adjusted when Garmin gives it.
+   grade-adjusted when Garmin gives it. For a run whose time was edited afterwards, speed comes
+   from the recorded laps instead (see below).
 2. The result is the run's figure minus the average figure of the easy runs in the 14 days
    before it, on the same surface (treadmill or outdoors) when there are at least two.
    Otherwise surfaces are mixed, and the response says so. Fewer than two runs: no result.
@@ -26,6 +27,12 @@ longer, runs under 18 minutes, runs named as harder sessions (progression, inter
 threshold, marathon pace and so on), and runs averaging over `max_easy_hr`. A wrist sensor that
 locks onto cadence reads about 160–180, so the last rule also catches most bad readings. Use
 `exclude_activity_ids` for anything the names don't show.
+
+**Edited runs.** When the watch is started late and the saved time and distance are corrected
+afterwards, Garmin's average speed describes the whole run but its average heart rate only the
+recorded part. A run counts as edited when `duration` is longer than `elapsedDuration`; pauses
+never cause that. Its speed is then the recorded laps' distance ÷ their time. If there are no
+laps, or their time is more than 10% off the recording's, the run is listed under `skipped`.
 
 ## The two settings
 

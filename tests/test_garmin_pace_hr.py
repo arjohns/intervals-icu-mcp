@@ -35,6 +35,31 @@ def activity(activity_id=1, day="2026-03-10", hr=130, kmh=10.0, **changes):
     return {**record, **changes}
 
 
+def late_start(**changes):
+    """A 3.5 mi treadmill run whose watch recorded only the last 24:20.
+
+    The saved time and distance were edited to the whole run; the heart rate and the splits
+    still cover the recording.
+    """
+    record = activity(
+        2,
+        "2026-12-12",
+        hr=139,
+        activityName="Treadmill Running",
+        activityType={"typeKey": "treadmill_running"},
+        distance=5648.8,
+        duration=1792.0,
+        elapsedDuration=1459.816,
+        movingDuration=1458.25,
+        averageSpeed=3.15223,
+        splitSummaries=[
+            {"splitType": "INTERVAL_ACTIVE", "duration": 1459.816, "distance": 4797.82},
+            {"splitType": "RWD_RUN", "duration": 1459.665, "distance": 4797.82},
+        ],
+    )
+    return {**record, **changes}
+
+
 def run(activity_id, day, hr, kmh=10.0, surface="outdoor"):
     return p.Run(activity_id, "Easy", datetime.fromisoformat(day), surface, hr, kmh)
 
@@ -99,6 +124,51 @@ class TestWhichRunsCount:
         read = p.read_run(activity(avgGradeAdjustedSpeed=3.0))
         assert isinstance(read, p.Run)
         assert read.speed_kmh == pytest.approx(10.8)
+
+
+class TestEditedRuns:
+    def test_pace_comes_from_the_recorded_laps(self):
+        read = p.read_run(late_start())
+        assert isinstance(read, p.Run)
+        assert read.speed_kmh == pytest.approx(11.83, abs=0.005)  # 11.35 as saved
+
+    def test_lap_types_are_added_up(self):
+        splits = [
+            {"splitType": "INTERVAL_WARMUP", "duration": 300.0, "distance": 800.0},
+            {"splitType": "INTERVAL_ACTIVE", "duration": 1150.0, "distance": 3550.0},
+        ]
+        read = p.read_run(late_start(splitSummaries=splits))
+        assert isinstance(read, p.Run)
+        assert read.speed_kmh == pytest.approx(4350 / 1450 * 3.6)
+
+    @pytest.mark.parametrize(
+        "splits",
+        [
+            None,
+            [],
+            ["unexpected"],
+            [{"splitType": "RWD_RUN", "duration": 1459.665, "distance": 4797.82}],
+            [{"splitType": "INTERVAL_ACTIVE", "duration": 1459.816}],
+            [{"splitType": "INTERVAL_ACTIVE", "duration": 700.0, "distance": 2300.0}],
+            [{"splitType": "INTERVAL_ACTIVE", "duration": 1792.0, "distance": 5648.8}],
+        ],
+        ids=["missing", "none", "malformed", "not-laps", "no-distance", "partial", "edited-too"],
+    )
+    def test_left_out_without_usable_laps(self, splits):
+        read = p.read_run(late_start(splitSummaries=splits))
+        assert isinstance(read, p.Skipped)
+        assert "edited" in read.reason
+
+    def test_minimum_time_applies_to_the_recording(self):
+        read = p.read_run(late_start(elapsedDuration=900.0))
+        assert isinstance(read, p.Skipped)
+        assert "under 18" in read.reason
+
+    @pytest.mark.parametrize("elapsed", [2160.0, 2400.0, None])
+    def test_paused_run_is_not_edited(self, elapsed):
+        read = p.read_run(activity(elapsedDuration=elapsed, movingDuration=2000.0))
+        assert isinstance(read, p.Run)
+        assert read.speed_kmh == pytest.approx(10.0)
 
 
 class TestCompare:
@@ -221,6 +291,24 @@ class TestTool:
         )
         assert result["data"]["same_surface"] is False
         assert "mixed" in result["metadata"]["message"]
+
+    @pytest.mark.parametrize(
+        ("changes", "difference", "skipped"), [({}, -0.9, []), ({"splitSummaries": []}, None, [2])]
+    )
+    async def test_edited_run_in_the_comparison(self, garmin, ctx, changes, difference, skipped):
+        treadmill = {"typeKey": "treadmill_running"}
+        result = await self.call(
+            garmin,
+            ctx,
+            [
+                activity(4, "2026-12-19", hr=129, kmh=10.43, activityType=treadmill),
+                activity(3, "2026-12-18", hr=132, kmh=10.51, activityType=treadmill),
+                late_start(**changes),
+            ],
+        )
+        data = result["data"]
+        assert data.get("difference_bpm") == difference
+        assert [s["activity_id"] for s in data.get("skipped", [])] == skipped
 
     @pytest.mark.parametrize("records", [[], {"unexpected": 1}, [activity(averageHR=None)]])
     async def test_nothing_usable(self, garmin, ctx, records):
