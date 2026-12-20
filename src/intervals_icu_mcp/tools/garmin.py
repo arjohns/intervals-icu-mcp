@@ -7,7 +7,8 @@ respiration, SpO2) and keep activities and health data readable if Intervals.icu
 is unavailable. The Personal API is pull-only: nothing here writes to Garmin,
 and workouts still reach the watch through Intervals.icu.
 
-Each tool maps to one endpoint of Garmin's Personal API (OpenAPI 1.0.0). Garmin's
+Each tool maps to one endpoint of Garmin's Personal API (OpenAPI 1.0.0), except
+garmin_estimate_training_readiness, which combines several. Garmin's
 responses are passed through with empty fields removed. Dense per-minute time
 series are left out unless ``include_samples`` is true, so a day's record stays
 small enough to read; the metadata lists what was left out.
@@ -21,11 +22,13 @@ from __future__ import annotations
 import base64
 import os
 from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
 from datetime import date as date_cls
 from typing import Annotated, Any, cast
 
 from fastmcp import Context
 
+from .. import garmin_readiness as readiness
 from ..auth import ICUConfig
 from ..garmin_client import GarminAPIError, GarminClient
 from ..response_builder import ResponseBuilder
@@ -772,6 +775,208 @@ async def garmin_download_activity_file(
     )
 
 
+# --------------------------------------------------------------------------- readiness estimate
+
+# How many recent recordings to try when the newest has no recovery time in its file.
+_RECOVERY_FILES_TO_TRY = 3
+_MAX_ACTIVITY_PAGES = 10
+
+
+def _records(value: Any, key: str | None = None) -> list[dict[str, Any]]:
+    """Return the JSON objects in a list response, or under one key of an object."""
+    obj = _obj(value)
+    if obj is not None and key is not None:
+        value = obj.get(key)
+    if not isinstance(value, list):
+        return []
+    return [row for row in (_obj(item) for item in cast(list[Any], value)) if row is not None]
+
+
+def _sleep_score(record: dict[str, Any] | None) -> float | None:
+    scores = _obj(record.get("sleepScores")) if record else None
+    overall = _obj(scores.get("overall")) if scores else None
+    value = overall.get("value") if overall else None
+    return float(value) if isinstance(value, int | float) and value > 0 else None
+
+
+def _activity_end(activity: dict[str, Any]) -> datetime | None:
+    try:
+        start = datetime.fromisoformat(str(activity["startTimeGMT"])).replace(tzinfo=UTC)
+    except (KeyError, ValueError):
+        return None
+    seconds = activity.get("elapsedDuration") or activity.get("duration") or 0
+    return start + timedelta(seconds=float(seconds))
+
+
+async def _recent_activities(client: GarminClient, morning: date_cls) -> list[dict[str, Any]]:
+    """Every activity in the load window that ends the day before a morning."""
+    found: list[dict[str, Any]] = []
+    for page in range(_MAX_ACTIVITY_PAGES):
+        raw = await client.get(
+            "/activitylist-service/activities/search/activities",
+            {
+                "start": page * MAX_ACTIVITY_PAGE,
+                "limit": MAX_ACTIVITY_PAGE,
+                "startDate": (morning - timedelta(days=readiness.LOAD_HISTORY_DAYS)).isoformat(),
+                "endDate": (morning - timedelta(days=1)).isoformat(),
+            },
+        )
+        rows = _records(raw)
+        found.extend(rows)
+        if len(rows) < MAX_ACTIVITY_PAGE:
+            break
+    return found
+
+
+async def _recovery_hours_left(
+    client: GarminClient, activities: list[dict[str, Any]], woke: datetime
+) -> float | None:
+    """Recovery hours still owed at wake-up: 0 if none, None if it could not be read."""
+    oldest = woke - timedelta(days=readiness.RECOVERY_LOOKBACK_DAYS)
+    recent = sorted(
+        (
+            (end, activity["activityId"])
+            for activity in activities
+            if readiness.is_device_recorded(activity)
+            and activity.get("activityId")
+            and (end := _activity_end(activity)) is not None
+            and oldest < end <= woke
+        ),
+        reverse=True,
+    )
+    if not recent:
+        return 0.0
+    for end, activity_id in recent[:_RECOVERY_FILES_TO_TRY]:
+        try:
+            content = await client.get_bytes(f"/download-service/files/activity/{int(activity_id)}")
+        except GarminAPIError:
+            continue
+        minutes = readiness.recovery_minutes_from_zip(content)
+        if minutes is not None:
+            return max(0.0, minutes / 60 - (woke - end).total_seconds() / 3600)
+    return None
+
+
+async def garmin_estimate_training_readiness(
+    date: Annotated[str, "The morning to estimate, YYYY-MM-DD"],
+    ctx: Context | None = None,
+) -> str:
+    """ESTIMATE Garmin's Training Readiness score (1-100) at wake-up, with the points each
+    part took off: last night's sleep, sleep history, recovery time, HRV, training load.
+
+    Use for "what's my training readiness" or "why is my readiness low". Garmin does not
+    share the real score, so always call this an estimate; it is usually within 5 points.
+    A very low score mostly means recovery time is left, not that training is unsafe.
+    For the raw signals use garmin_get_sleep, garmin_get_hrv and garmin_get_body_battery.
+    """
+    try:
+        morning = _parse_date(date, "date")
+    except ValueError as e:
+        return _validation_error(e)
+    config = await _config(ctx)
+    day = morning.isoformat()
+    try:
+        async with GarminClient(config) as client:
+            nights = {
+                str(row.get("calendarDate")): row
+                for row in _records(
+                    await client.get(
+                        "/sleep-service/sleep/dailySleepSummariesByDate",
+                        {
+                            "startDate": (morning - timedelta(days=2)).isoformat(),
+                            "endDate": day,
+                        },
+                    )
+                )
+            }
+            last_night = nights.get(day)
+            sleep_score = _sleep_score(last_night)
+            wake_ms = last_night.get("sleepEndTimestampGMT") if last_night else None
+            if sleep_score is None or not isinstance(wake_ms, int | float):
+                return ResponseBuilder.build_response(
+                    data={"found": False},
+                    metadata={
+                        "source": SOURCE,
+                        "message": f"No sleep score for the night ending {day}, so readiness "
+                        "cannot be estimated. The device may not have synced yet.",
+                    },
+                )
+            woke = datetime.fromtimestamp(wake_ms / 1000, tz=UTC)
+            hrv_start = (morning - timedelta(days=readiness.HRV_BASELINE_DAYS - 1)).isoformat()
+            hrv_days = {
+                str(row.get("calendarDate")): float(row["weeklyAvg"])
+                for row in _records(
+                    await client.get(f"/hrv-service/hrv/daily/{hrv_start}/{day}"), "hrvSummaries"
+                )
+                if isinstance(row.get("weeklyAvg"), int | float)
+            }
+            activities = await _recent_activities(client, morning)
+            recovery = await _recovery_hours_left(client, activities, woke)
+    except GarminAPIError as e:
+        return ResponseBuilder.build_error_response(e.message, error_type="api_error")
+    except Exception as e:
+        return ResponseBuilder.build_error_response(
+            f"Unexpected error: {e}", error_type="internal_error"
+        )
+
+    acute, chronic = readiness.load_state(readiness.daily_loads(activities), morning)
+    inputs = readiness.ReadinessInputs(
+        sleep_score=sleep_score,
+        sleep_score_1_night_before=_sleep_score(
+            nights.get((morning - timedelta(days=1)).isoformat())
+        ),
+        sleep_score_2_nights_before=_sleep_score(
+            nights.get((morning - timedelta(days=2)).isoformat())
+        ),
+        recovery_hours=recovery,
+        hrv_weekly_avg=hrv_days.get(day),
+        hrv_baseline=readiness.hrv_baseline(list(hrv_days.values())),
+        acute_load=acute,
+        chronic_load=chronic,
+    )
+    score, points = readiness.estimate(inputs)
+    missing = [
+        name
+        for name, absent in (
+            (
+                "sleep_history",
+                inputs.sleep_score_1_night_before is None
+                and inputs.sleep_score_2_nights_before is None,
+            ),
+            ("recovery_time", recovery is None),
+            ("hrv", inputs.hrv_weekly_avg is None or inputs.hrv_baseline is None),
+        )
+        if absent
+    ]
+    metadata: dict[str, Any] = {
+        "source": SOURCE,
+        "note": "An estimate, not Garmin's own score. See docs/garmin-readiness.md.",
+    }
+    if missing:
+        metadata["missing"] = missing
+        metadata["message"] = "Missing parts took no points off, so the real score may be lower."
+    return ResponseBuilder.build_response(
+        data={
+            "date": day,
+            "estimated_score": score,
+            "level": readiness.level(score),
+            "points_off": points,
+            "inputs": {
+                "sleep_score": sleep_score,
+                "sleep_score_1_night_before": inputs.sleep_score_1_night_before,
+                "sleep_score_2_nights_before": inputs.sleep_score_2_nights_before,
+                "recovery_hours_at_wake": None if recovery is None else round(recovery, 1),
+                "hrv_7_day_avg_ms": inputs.hrv_weekly_avg,
+                "hrv_baseline_ms": inputs.hrv_baseline,
+                "acute_load": round(acute),
+                "chronic_load": round(chronic),
+                "load_ratio": round(acute / chronic, 2),
+            },
+        },
+        metadata=metadata,
+    )
+
+
 # --------------------------------------------------------------------------- women's health
 
 
@@ -843,6 +1048,7 @@ GARMIN_TOOLS: tuple[Callable[..., Any], ...] = (
     garmin_get_vo2max,
     garmin_get_fitness_age,
     garmin_get_heart_rate_zones,
+    garmin_estimate_training_readiness,
     garmin_get_weight,
     garmin_get_weight_entries,
     garmin_get_weight_goals,
