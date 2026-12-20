@@ -7,8 +7,9 @@ respiration, SpO2) and keep activities and health data readable if Intervals.icu
 is unavailable. The Personal API is pull-only: nothing here writes to Garmin,
 and workouts still reach the watch through Intervals.icu.
 
-Each tool maps to one endpoint of Garmin's Personal API (OpenAPI 1.0.0);
-garmin_get_heart_rate_for_pace works a figure out from what it reads. Garmin's
+Each tool maps to one endpoint of Garmin's Personal API (OpenAPI 1.0.0), except
+garmin_estimate_training_readiness, which combines several, and
+garmin_get_heart_rate_for_pace, which works a figure out from a search. Garmin's
 responses are passed through with empty fields removed. Dense per-minute time
 series are left out unless ``include_samples`` is true, so a day's record stays
 small enough to read; the metadata lists what was left out.
@@ -24,12 +25,12 @@ import os
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from datetime import date as date_cls
-from datetime import timedelta
 from typing import Annotated, Any, cast
 
 from fastmcp import Context
 
 from .. import garmin_pace_hr as pace_hr
+from .. import garmin_readiness as readiness
 from ..auth import ICUConfig
 from ..garmin_client import GarminAPIError, GarminClient
 from ..response_builder import ResponseBuilder

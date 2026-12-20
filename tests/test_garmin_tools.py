@@ -362,7 +362,7 @@ CASES = [
 
 def test_cases_cover_every_tool():
     assert {c[0] for c in CASES} == set(g.GARMIN_TOOLS)
-    assert len(g.GARMIN_TOOLS) == 29
+    assert len(g.GARMIN_TOOLS) == 30
 
 
 @pytest.mark.parametrize(("tool", "kwargs", "path"), CASES, ids=[c[0].__name__ for c in CASES])

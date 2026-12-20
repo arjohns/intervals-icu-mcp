@@ -37,6 +37,10 @@ schedule (see *Maintenance*); enhancements are picked from this list one at a ti
   heart rate with what was usual for its pace over the two weeks before. See
   docs/heart-rate-for-pace.md.
 
+- 2026-12-20 — Training Readiness estimate: `garmin_estimate_training_readiness` works out the
+  score from sleep, HRV, training load and the recovery time in the recorded FIT file, because
+  the Personal API has no endpoint for it. See docs/garmin-readiness.md.
+
 - 2026-12-01 — Deploy on merge: `.github/workflows/deploy.yml` ships each push to `main` to
   Cloud Run after the tests pass, through Workload Identity Federation (no stored keys, this
   repository's `main` only). The new revision is checked on its own URL before it gets

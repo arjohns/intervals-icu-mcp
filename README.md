@@ -230,7 +230,7 @@ For the full catalogue of example prompts by category, see [docs/examples.md](ht
 | [Gear Management](https://github.com/hhopke/intervals-icu-mcp/blob/main/docs/tools.md#gear-management-6-tools) | 6 | Track equipment and maintenance reminders |
 | [Sport Settings](https://github.com/hhopke/intervals-icu-mcp/blob/main/docs/tools.md#sport-settings-4-tools) | 4 | FTP, FTHR, pace thresholds, and zones |
 | [Custom Items](https://github.com/hhopke/intervals-icu-mcp/blob/main/docs/tools.md#custom-items-5-tools) | 5 | User customizations: custom charts, fields, zones, dashboard panels |
-| [Garmin Personal API](docs/tools.md#garmin-personal-api-29-tools-optional) | 29 | Optional, read-only, direct from Garmin: sleep stages, HRV status, Body Battery, stress, SpO2, activities, .FIT files and a Training Readiness estimate. On only when `GARMIN_PERSONAL_API_KEY` is set |
+| [Garmin Personal API](docs/tools.md#garmin-personal-api-30-tools-optional) | 30 | Optional, read-only, direct from Garmin: sleep stages, HRV status, Body Battery, stress, SpO2, activities, .FIT files, heart rate for pace and a Training Readiness estimate. On only when `GARMIN_PERSONAL_API_KEY` is set |
 
 ## Delete Safety Mode
 
