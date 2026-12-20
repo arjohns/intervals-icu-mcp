@@ -316,6 +316,11 @@ CASES = [
     ),
     (g.garmin_get_heart_rate_zones, {}, "/biometric-service/heartRateZones/v2"),
     (
+        g.garmin_estimate_training_readiness,
+        {"date": "2026-11-24"},
+        "/sleep-service/sleep/dailySleepSummariesByDate",
+    ),
+    (
         g.garmin_get_weight,
         {"start_date": "2026-11-01", "end_date": "2026-11-07"},
         "/weight-service/weight/range/2026-11-01/2026-11-07",

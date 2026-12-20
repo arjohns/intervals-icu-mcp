@@ -281,6 +281,7 @@ reach the watch through Intervals.icu, because the Personal API is pull-only.
 | `garmin_get_vo2max` | `/metrics-service/metrics/maxmet/daily/{from}/{to}` | VO2 max (running, cycling, rowing) |
 | `garmin_get_fitness_age` | `/fitnessage-service/fitnessage/v2/{date}` | Fitness age and its components |
 | `garmin_get_heart_rate_zones` | `/biometric-service/heartRateZones/v2` | Heart rate zones configured on the watch |
+| `garmin_estimate_training_readiness` | several; see [garmin-readiness.md](garmin-readiness.md) | Estimated Training Readiness score, and the points each part took off |
 | `garmin_get_weight` | `/weight-service/weight/range/{from}/{to}` | Daily weight and body composition |
 | `garmin_get_weight_entries` | `/weight-service/weight/all/{from}/{to}` | Every weigh-in |
 | `garmin_get_weight_goals` | `/goal-service/goal/user/effective/weightgoal/{from}/{to}` | Weight goals in effect |
